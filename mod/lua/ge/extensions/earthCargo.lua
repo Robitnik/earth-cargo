@@ -1,14 +1,14 @@
 local M = {}
 local path = '/settings/earthCargo_v1.json'
 local fleet = {
-  {name='Van', capacity=900, tank=70, burn=9, rate=1.2},
-  {name='Box truck', capacity=5000, tank=150, burn=18, rate=2.2},
-  {name='Semi', capacity=22000, tank=500, burn=33, rate=3.6}
+  {name='Бус', capacity=900, tank=70, burn=9, rate=1.2},
+  {name='Фургон', capacity=5000, tank=150, burn=18, rate=2.2},
+  {name='Фура', capacity=22000, tank=500, burn=33, rate=3.6}
 }
 local loads = {
-  {name='Flowers', kg=300, bonus=1.25},
-  {name='Furniture', kg=2800, bonus=1},
-  {name='Steel', kg=18000, bonus=1}
+  {name='Квіти', kg=300, bonus=1.25},
+  {name='Меблі', kg=2800, bonus=1},
+  {name='Сталь', kg=18000, bonus=1}
 }
 local function distance(a,b)
   local x = math.rad(a.lat-b.lat)/2
@@ -28,6 +28,7 @@ local function fresh()
 end
 local function site(s)
   local j=s.job
+  if j.route and j.loaded then return j.route[j.index] end
   return s.sites[j.loaded and j.dest or j.start]
 end
 local function book(s,a,b,v,c)
@@ -72,10 +73,25 @@ local function service(s,p,repair)
 end
 local function stop(s,p)
   local j=s.job
-  if not j or not near(p,site(s)) then return false end
+  if not j or j.jump or j.offer or not near(p,site(s)) then return false end
   local t=s.vehicles[j.v]
   if t.broken or t.fuel<=0 then return false end
   if not j.loaded then j.loaded=true return true end
+  if j.route then
+    j.remaining=j.remaining-j.route[j.index].kg
+    if j.transfer then
+      j.remaining=j.remaining-j.transfer.kg
+      j.price=j.price+j.transfer.pay
+      j.transfer=nil
+    end
+    if j.index<#j.route then
+      j.index=j.index+1
+      local goods={'Coca-Cola','Кава','Макарони','Сік'}
+      j.offer={name=goods[(j.index+s.rep-2)%#goods+1],kg=24,
+        pay=12+math.ceil(distance(j.route[j.index-1],site(s))*2)}
+      return true
+    end
+  end
   s.cash,s.rep=s.cash+j.price,s.rep+1
   s.last=j.price-j.cost
   s.job=nil
@@ -84,68 +100,280 @@ end
 
 local s,prev,elapsed=nil,nil,0
 local a,b,v,c=1,2,1,1
-local compact=false
-local function save() jsonWriteFile(path,s,true) end
-local function navigate(api)
-  local q=site(s)
-  api.gpsSet(q.lat,q.lon,q.city..' '..q.name)
+local function decide(j,accept)
+  if not j.offer then return false end
+  if accept then
+    j.transfer=j.offer
+    j.remaining=j.remaining+j.offer.kg
+  end
+  j.offer=nil
+  return true
 end
+
+-- Build a fixed itinerary once, independently of subsequent map updates.
+local function plan(origin,chain,count,vehicle,goods,mixed)
+  local pool,route={},{}
+  for _,q in ipairs(chain) do
+    if distance(origin,q)>0.3 then table.insert(pool,q) end
+  end
+  local km,from=0,origin
+  local kg=math.floor(fleet[vehicle].capacity/count/10)*10
+  for i=1,count do
+    local best,d=nil,math.huge
+    for k,q in ipairs(pool) do
+      local x=distance(from,q)
+      if mixed and i==1 then
+        if not best or x>d then best,d=k,x end
+      elseif x<d then best,d=k,x end
+    end
+    if not best then return nil end
+    local q=table.remove(pool,best)
+    route[i]={name=q.name,city='#'..i,lat=q.lat,lon=q.lon,kg=kg}
+    km,from=km+d,q
+  end
+  return {route=route,index=1,v=vehicle,loaded=false,km=0,cost=0,goods=goods,
+    remaining=kg*count,estimate=km,price=math.floor(25+count*18+km*fleet[vehicle].rate)}
+end
+
+local compact,retail,cancel,mixed=false,false,false,false
+local chains,selected,count,radius,product={},1,3,3,1
+local products={'Напої','Бакалія','Побутова хімія'}
+local status,notice,serial='', '',0
+local function reset()
+  serial=serial+1
+  chains,selected,status={},1,''
+end
+local function scan(api,origin)
+  reset()
+  if not api.has('places') or (radius>3 and not api.has('cachedPlaces')) then
+    status='Оновіть Earth або виберіть 3 км'
+    return
+  end
+  local token,groups,pages=serial,{},0
+  status='Пошук на карті...'
+  local function page(cursor)
+    pages=pages+1
+    local id,why=api.places(origin.lat,origin.lon,{radius=radius*1000,cachedOnly=radius>3,
+      categories={'group:shop'},limit=200,cursor=cursor},function(r)
+      if serial~=token then return end
+      if r.error then status='Помилка карти: '..tostring(r.error) return end
+      if r.pending then status='Earth завантажує карту...' return end
+      for _,q in ipairs(r.places or {}) do
+        if q.name and q.name~='' and q.lat and q.lon and
+          q.open~='permanently_closed' and q.open~='temporarily_closed' and distance(origin,q)>0.3 then
+          local key=q.name:lower():gsub('[%s%p]','')
+          local g=groups[key] or {}
+          local distinct=true
+          for _,old in ipairs(g) do
+            if distance(q,old)<0.45 then distinct=false break end
+          end
+          if distinct and key~='' then table.insert(g,q) groups[key]=g end
+        end
+      end
+      if r.next and pages<30 then page(r.next) return end
+      for _,g in pairs(groups) do if #g>=2 then table.insert(chains,g) end end
+      table.sort(chains,function(x,y)
+        if #x==#y then return x[1].name<y[1].name end
+        return #x>#y
+      end)
+      status='Мереж: '..#chains..((r.next or not r.complete) and ' • часткова карта' or '')
+      if #chains==0 then status='Немає пар. Змініть радіус або склад' end
+    end)
+    if not id and token==serial then status=tostring(why or 'Запит недоступний') end
+  end
+  page()
+end
+local function save() jsonWriteFile(path,s,true) end
 local function label(q) return q.city..' / '..q.name end
+local function navigate(api)
+  local q=s.job.offer and s.job.route[s.job.index-1] or site(s)
+  notice=api.gpsSet(q.lat,q.lon,label(q)) and '' or 'GPS недоступний. Повторіть запит'
+end
+local function panel(api,p,im)
+  local function line(fmt,...) im.TextUnformatted(string.format(fmt,...)) end
+  local primary={accept=true,stop=true,yes=true,scan=true,gps=true}
+  local function btn(name,id)
+    local accent=primary[id] or (id=='ab' and not retail) or (id=='retail' and retail)
+    if accent then im.PushStyleColor2(im.Col_Button,im.ImVec4(0.04,0.42,0.38,1)) end
+    local pressed=im.Button(name:gsub('#','№')..'###ec_'..id,im.ImVec2(0,26))
+    if accent then im.PopStyleColor(1) end
+    return pressed
+  end
+  local j=s.job
+  line('EUR %d   |   Репутація %d',s.cash,s.rep)
+  if btn(compact and 'Розгорнути' or 'Згорнути','size') then compact=not compact end
+  if compact then
+    if j then
+      if j.offer then line('Передача очікує рішення')
+      else line('%s • %.2f км',label(site(s)),distance(p,site(s))) end
+    end
+    return
+  end
+  if notice~='' then line('%s',notice) end
+  im.Separator()
+  if not j then
+    if s.last then line('Попередній рейс: %+d EUR',s.last) end
+    if btn('A → B','ab') then retail=false end
+    im.SameLine()
+    if btn('Мережа магазинів','retail') then retail=true end
+    line('%s',retail and 'РОЗВЕЗЕННЯ' or 'ПРЯМИЙ РЕЙС')
+    local location=api.place() or {}
+    line('%s • %s',location.country or '',location.place or 'Моя позиція')
+    if btn('Новий склад тут','record') then
+      table.insert(s.sites,{country=location.country,city=location.place or 'Мій склад',name='Depot '..(#s.sites+1),lat=p.lat,lon=p.lon})
+      a=#s.sites
+      reset()
+      save()
+    end
+    im.SameLine()
+    if btn('До складу','spawn') then
+      local q=s.sites[a]
+      local ok,why=api.teleport(q.lat,q.lon,label(q))
+      notice=ok and 'Переміщення до складу...' or tostring(why or 'Переміщення недоступне')
+      prev=nil
+    end
+    if retail then
+      local function country(q)
+        return q.country or (q.city=='Przemysl PL' and 'PL' or (q.city=='Lviv' or q.city=='Stryi') and 'UA' or '?')
+      end
+      local function cycle(kind)
+        local current=s.sites[a]
+        for step=1,#s.sites do
+          local k=(a+step-1)%#s.sites+1
+          local q=s.sites[k]
+          if (kind=='country' and country(q)~=country(current)) or
+            (kind=='city' and country(q)==country(current) and q.city~=current.city) then
+            a=k reset() notice='' return
+          end
+        end
+        notice='Додайте склад через карту Earth'
+      end
+      if btn('Країна: '..country(s.sites[a]),'country') then cycle('country') end
+      im.SameLine()
+      if btn('Місто: '..s.sites[a].city,'city') then cycle('city') end
+    end
+    if btn('Склад: '..label(s.sites[a]),'origin') then a=a%#s.sites+1 reset() notice='' end
+    if btn('Авто: '..fleet[v].name..' / '..fleet[v].capacity..' кг','vehicle') then v=v%#fleet+1 end
+    local offer
+    if retail then
+      if btn('Радіус: '..radius..(radius==3 and ' км' or ' км (кеш)'),'radius') then
+        radius=radius==3 and 12 or radius==12 and 25 or 3
+        reset()
+      end
+      im.SameLine()
+      if btn('Знайти магазини','scan') then scan(api,s.sites[a]) end
+      line('%s',status~='' and status or 'Пошук навколо обраного складу')
+      if #chains==0 then return end
+      if btn('Мережа: '..chains[selected][1].name..' ('..selected..'/'..#chains..')','chain') then
+        selected=selected%#chains+1
+      end
+      local g=chains[selected]
+      local limit=math.min(6,#g)
+      count=math.min(count,limit)
+      if btn('Адрес: '..count,'count') then count=count==limit and 2 or count+1 end
+      im.SameLine()
+      if btn(products[product],'product') then product=product%#products+1 end
+      if btn(mixed and 'Спочатку найдальший' or 'Спочатку найближчий','order') then mixed=not mixed end
+      offer=plan(s.sites[a],g,count,v,products[product],mixed)
+      if not offer then return end
+      offer.start=a
+      local last=s.sites[a]
+      for i,q in ipairs(offer.route) do
+        line('%d.  %.1f км  •  %d кг  •  %.4f, %.4f',i,distance(last,q),q.kg,q.lat,q.lon)
+        last=q
+      end
+    else
+      if btn('Вантаж: '..loads[c].name..' '..loads[c].kg..' кг','cargo') then c=c%#loads+1 end
+      if btn('Куди: '..label(s.sites[b]),'dest') then b=b%#s.sites+1 end
+      local preview={sites=s.sites}
+      if not book(preview,a,b,v,c) then line('Перевірте масу та відстань (від 500 м)') return end
+      offer=preview.job
+      offer.estimate=distance(s.sites[a],s.sites[b])
+    end
+    line('По прямій %.1f км   |   %d EUR',offer.estimate,offer.price)
+    line('Мін. пальне: %.1f л  •  %.2f EUR',offer.estimate*fleet[v].burn/100,offer.estimate*fleet[v].burn*1.65/100)
+    if btn('Прийняти рейс + GPS','accept') then
+      s.job=offer
+      cancel=false
+      prev=nil
+      save()
+      navigate(api)
+    end
+    return
+  end
+  local t=s.vehicles[j.v]
+  line('%s • %s • %d EUR',fleet[j.v].name,j.goods or loads[j.c].name,j.price)
+  if j.route then
+    im.ProgressBar((j.index-1)/#j.route,im.ImVec2(300,20),string.format('Доставлено %d / %d',j.index-1,#j.route))
+    line('%d кг %s',j.remaining,j.loaded and 'на борту' or 'до видачі')
+  end
+  local target=j.offer and j.route[j.index-1] or site(s)
+  line('%s • %.2f км',label(target),distance(p,target))
+  line('Пальне %.1f л   |   Знос %.1f%%',t.fuel,t.wear or 0)
+  line('Пробіг %.1f км   |   Витрати %d EUR',j.km,j.cost)
+  if btn('GPS','gps') then navigate(api) end
+  im.SameLine()
+  if btn('Заправити','fuel') then
+    if service(s,p,false) then save() notice='' else notice='Зупиніться або бак повний' end
+  end
+  im.SameLine()
+  if btn('Ремонт','repair') then
+    if service(s,p,true) then save() notice='' else notice='Зупиніться або зносу немає' end
+  end
+  line('Виїзний сервіс +60 EUR')
+  im.Separator()
+  if j.jump then line('Стрибок позиції. Скасуйте рейс')
+  elseif j.offer then
+    line('Дефіцит у магазині №%d • %.1f км',j.index,distance(p,site(s)))
+    line('Передати %s, %d кг? +%d EUR',j.offer.name,j.offer.kg,j.offer.pay)
+    if not near(p,j.route[j.index-1]) then
+      line('Поверніться до попередньої точки')
+    elseif btn('Взяти передачу','yes') then decide(j,true) save() navigate(api) return end
+    if btn('Без передачі','no') then decide(j,false) save() navigate(api) return end
+  elseif t.broken or t.fuel<=0 then line('Потрібен сервіс')
+  elseif not near(p,site(s)) then line('Зупиніться в радіусі 200 м')
+  else
+    if btn(j.loaded and 'Розвантажити' or 'Завантажити','stop') and stop(s,p) then
+      save()
+      if not s.job then api.gpsClear() notice=''
+      elseif not j.offer then navigate(api) end
+      return
+    end
+  end
+  if j.transfer then line('Додатково: %s +%d EUR',j.transfer.name,j.transfer.pay) end
+  if cancel then
+    if btn('Підтвердити скасування','confirm') then s.job=nil save() api.gpsClear() notice='' end
+    im.SameLine()
+    if btn('Назад','back') then cancel=false end
+  elseif btn('Скасувати рейс','cancel') then cancel=true end
+end
 function M.onUpdate(dt)
   local api=rawget(_G,'beamngEarth_api')
-  if not api or api.version()~=1 or not api.ready() then prev=nil return end
+  if not api or api.version()~=1 then prev=nil return end
+  if not api.ready() then
+    prev=nil
+    if api.inWorld() and not api.connected() then
+      local im=ui_imgui
+      if im.Begin('Earth Cargo',nil,im.WindowFlags_AlwaysAutoResize) then
+        im.TextUnformatted('Немає зв’язку з BeamNG.Earth')
+        im.TextUnformatted('Перевірте підключення до сервера Earth')
+      end
+      im.End()
+    end
+    return
+  end
   local p=api.pose()
   if not p or p.camera then prev=nil return end
   if not s then s=jsonReadFile(path) or fresh() end
-  local j=s.job
-  if j and prev then
+  if s.job and prev then
     local km=distance(prev,p)
-    if km<0.15 then drive(s,km) else j.jump=true end
+    if km<0.15 then drive(s,km) else s.job.jump=true end
     elapsed=elapsed+dt
     if elapsed>10 then save() elapsed=0 end
   end
   prev=p
   local im=ui_imgui
-  local function line(fmt,...) im.TextUnformatted(string.format(fmt,...)) end
-  if im.Begin('Earth Cargo',nil,im.WindowFlags_AlwaysAutoResize) then
-    line('EUR %d | Reputation %d',s.cash,s.rep)
-    if im.Button(compact and 'Expand' or 'Minimize') then compact=not compact end
-    if not compact and not j then
-      if s.last then line('Last trip cash flow: EUR %d',s.last) end
-      if im.Button('Save current depot') then
-        local place=api.place() or {}
-        table.insert(s.sites,{city=place.place or 'Custom',name='Depot '..(#s.sites+1),lat=p.lat,lon=p.lon})
-        a=#s.sites
-        save()
-      end
-      if im.Button('Origin: '..label(s.sites[a])) then a=a%#s.sites+1 end
-      if im.Button('Vehicle: '..fleet[v].name) then v=v%#fleet+1 end
-      if im.Button('Cargo: '..loads[c].name..' '..loads[c].kg..' kg') then c=c%#loads+1 end
-      if im.Button('Destination: '..label(s.sites[b])) then b=b%#s.sites+1 end
-      local preview={sites=s.sites}
-      if book(preview,a,b,v,c) then
-        line('Direct %.1f km | EUR %d',distance(s.sites[a],s.sites[b]),preview.job.price)
-        if im.Button('Accept + GPS') then s.job=preview.job save() navigate(api) end
-      else line('Check capacity (%d kg) and distance (min 500 m)',fleet[v].capacity) end
-    elseif not compact then
-      local t=s.vehicles[j.v]
-      line('%s | %s | EUR %d',fleet[j.v].name,loads[j.c].name,j.price)
-      line('%s: %s',j.loaded and 'Deliver' or 'Collect',label(site(s)))
-      line('%.2f km away | driven %.1f km',distance(p,site(s)),j.km)
-      line('%.2f L | wear %.1f%% | spent EUR %d',t.fuel,t.wear or 0,j.cost)
-      if t.broken or t.fuel<=0 then line('Service required') end
-      if im.Button('GPS') then navigate(api) end
-      line('Stop within 200 m. Roadside service +60 EUR')
-      if im.Button('Fill tank') and service(s,p,false) then save() end
-      if im.Button('Repair') and service(s,p,true) then save() end
-      if j.jump then line('Position jump. Cancel and restart.')
-      elseif im.Button(j.loaded and 'Unload' or 'Load') and stop(s,p) then
-        save()
-        if s.job then navigate(api) else api.gpsClear() end
-      end
-      if s.job and im.Button('Cancel job') then s.job=nil save() api.gpsClear() end
-    end
-  end
+  if im.Begin('Earth Cargo',nil,im.WindowFlags_AlwaysAutoResize) then panel(api,p,im) end
   im.End()
 end
 M.test={fresh=fresh,book=book,drive=drive,service=service,stop=stop}
