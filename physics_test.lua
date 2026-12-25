@@ -83,3 +83,17 @@ go(j.route[2])
 assert(not s.job and s.cash==cash+125+pay and masses[0]==100)
 tick(3)
 assert(s.cash==cash+125+pay)
+-- The ring, stem and both arrow edges must use the depth buffer.
+local lines=0
+debugDrawer={drawLineInstance=function(_,a,b,width,color,depth)
+  assert(depth==true and color.g<0.6 and color.a<0.8)
+  lines=lines+1
+end}
+function vec3(x,y,z) return {x=x,y=y,z=z} end
+function ColorF(r,g,b,a) return {r=r,g=g,b=b,a=a} end
+beamngEarth_api.toGame=function() return 1,2,3 end
+s.sites[1].lat=p.lat
+s.sites[1].lon=p.lon
+assert(ext.test.book(s,1,2,1,1))
+tick(1)
+assert(lines==27)

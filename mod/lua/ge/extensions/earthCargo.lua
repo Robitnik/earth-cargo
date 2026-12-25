@@ -241,20 +241,24 @@ local function target(j)
   return site(s)
 end
 local function marker(api,p,q)
-  if not debugDrawer or not api.toGame or distance(p,q)>0.75 then return end
+  if not debugDrawer or not debugDrawer.drawLineInstance or not api.toGame or distance(p,q)>0.75 then return end
   local x,y,z=api.toGame(q.lat,q.lon,p.alt)
   if not x then return end
   z=(api.groundHeight and api.groundHeight(x,y)) or z
   if not z then return end
-  local color=ColorF(0.14,0.96,0.72,0.95)
+  local color=ColorF(0.16,0.47,0.40,0.64)
+  local function line(a,b)
+    -- BeamNG's instanced line renderer takes useDepth as its fifth argument.
+    debugDrawer:drawLineInstance(a,b,1.5,color,true)
+  end
   for n=0,23 do
     local a,b=n*math.pi/12,(n+1)*math.pi/12
-    debugDrawer:drawLine(vec3(x+30*math.cos(a),y+30*math.sin(a),z+0.4),
-      vec3(x+30*math.cos(b),y+30*math.sin(b),z+0.4),color)
+    line(vec3(x+30*math.cos(a),y+30*math.sin(a),z+0.4),
+      vec3(x+30*math.cos(b),y+30*math.sin(b),z+0.4))
   end
-  debugDrawer:drawLine(vec3(x,y,z),vec3(x,y,z+10),color)
+  line(vec3(x,y,z),vec3(x,y,z+10))
   for _,dx in ipairs({-2,2}) do
-    debugDrawer:drawLine(vec3(x+dx,y,z+7),vec3(x,y,z+4),color)
+    line(vec3(x+dx,y,z+7),vec3(x,y,z+4))
   end
 end
 local function physics(api,p,dt,sim)
