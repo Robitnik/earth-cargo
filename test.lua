@@ -14,7 +14,8 @@ a.speed=0
 assert(m.stop(s,a))
 local price=s.job.price
 m.drive(s,100)
-assert(s.vehicles[1].fuel==61)
+assert(s.vehicles[1].fuel==70)
+s.vehicles[1].fuel=61
 assert(m.service(s,b,false) and s.cash==1485)
 assert(not m.service(s,b,false))
 assert(m.stop(s,b) and s.cash==1485+price and s.rep==1)
@@ -24,7 +25,8 @@ m.drive(s,800)
 assert(s.vehicles[3].broken and not m.stop(s,b))
 assert(m.service(s,b,true) and m.stop(s,b))
 m.drive(s,799)
-assert(s.vehicles[3].fuel==0)
+assert(s.vehicles[3].fuel==500)
+s.vehicles[3].fuel=0
 assert(m.service(s,{lat=0,lon=0,speed=0},false))
 assert(s.job.cost==180+825+60)
 local state,click,hit,gps

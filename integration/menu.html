@@ -1,0 +1,25 @@
+﻿<main v-if="ecShow && ec && !busyTrip" class="body ec-body">
+  <section class="ec-left">
+    <h2>{{ ec.active ? 'Накладна' : 'Диспетчерська' }}</h2>
+    <div class="ec-grid">
+      <template v-for="(r,i) in ec.rows" :key="r.id || 't'+i">
+        <button v-if="r.id" class="btn slim" :class="{ghost: !r.accent, 'ec-wide': ['accept','origin','vehicle','chain','dest','cargo','confirm'].includes(r.id)}"
+          @click="ecAct(r.id)">{{ r.text }}</button>
+        <span v-else class="ec-line">{{ r.text }}</span>
+      </template>
+    </div>
+  </section>
+  <section class="ec-map">
+    <h2>{{ ec.active ? ec.name : ec.retail ? 'Мережі поблизу складу' : 'Склад і адреса доставки' }}</h2>
+    <div class="ec-frame">
+      <MiniMap :points="ec.points || []" :line="ec.path || []" :you="ec.player"
+        :cands="ec.pins || []" :hover="ecHover" @hover="ecHover=$event" :focus="ec.focus || null"
+        @pick="ecPick" label="Вибір торгової мережі" />
+    </div>
+    <span v-if="!ec.active && ec.retail" class="muted">Натисніть на точку магазину, щоб обрати мережу. Номери показують порядок розвезення.</span>
+    <span v-else class="muted">На карті показано послідовність точок. Дорогу до наступної зупинки прокладає GPS.</span>
+    <div class="ec-tags">
+      <button v-for="g in ecBrands" :key="g.id" class="btn slim" :class="{ghost:ec.selected!==g.id}" @click="ecAct('pick',g.id)">{{ g.name }} · {{ g.count }}</button>
+    </div>
+  </section>
+</main>

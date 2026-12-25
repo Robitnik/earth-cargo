@@ -1,0 +1,18 @@
+﻿<div v-if="ec && ec.active && (!d || d.idle)" class="ec-hud">
+  <header class="blind"><span class="plate">{{ec.step}}/{{ec.total}}</span><span class="led dest">{{ec.name}}</span></header>
+  <div class="ec-stats">
+    <b>{{ec.meters>999 ? (ec.meters/1000).toFixed(1)+' км' : Math.round(ec.meters)+' м'}}</b>
+    <span :class="{ 'ec-warn':ec.over }">{{ec.over ? 'Перевантаж ' : ''}}{{Math.round(ec.cargo)}} кг</span>
+    <span>{{ec.fuel.toFixed(1)}} л</span>
+  </div>
+  <div v-if="ec.progress!=null" class="ec-track" :class="{reverse:ec.unload}">
+    <i :style="{width: (100*ec.progress)+'%'}"></i>
+    <strong>{{ec.unload?'Розвантаження':'Завантаження'}} · {{Math.round(ec.progress*100)}}%</strong>
+    <em :style="{left:(4+86*(ec.unload?1-ec.progress:ec.progress))+'%'}"></em>
+  </div>
+  <div v-else class="ec-note">{{ec.problem || ecHint}}</div>
+  <div class="ec-actions">
+    <button v-for="r in ecButtons" :key="r.id" @click.stop="ecAct(r.id)">{{r.text}}</button>
+    <button @click.stop="ecOpen">Меню</button>
+  </div>
+</div>

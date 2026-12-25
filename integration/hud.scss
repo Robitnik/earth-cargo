@@ -1,0 +1,13 @@
+﻿.ec-hud { overflow:auto; height:100%; color:#e8f3f5; display:flex; flex-direction:column; gap:7px; }
+.ec-hud .plate { background:#46dbbc; color:#082f29; }
+.ec-stats,.ec-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+.ec-stats { font-size:15px; font-variant-numeric:tabular-nums; }
+.ec-warn { color:#ff9955; font-weight:bold; }
+.ec-note { color:#c3dce4; font-size:14px; }
+.ec-actions button { padding:6px 9px; color:#fff; background:#2a535e; border:0; border-radius:5px; cursor:pointer; font:inherit; font-size:13px; }
+.ec-actions button:hover { background:#047962; }
+.ec-track { position:relative; min-height:44px; background:#10232c; border-radius:5px; overflow:hidden; }
+.ec-track i { position:absolute; inset:0 auto 0 0; background:#157261; transition:width .23s linear; }
+.ec-track.reverse i { background:#87552b; }
+.ec-track strong { position:absolute; top:3px; left:9px; font-size:13px; }
+.ec-track em { position:absolute; bottom:4px; width:16px; height:14px; border:1px solid #6b4222; background:linear-gradient(90deg,#d9a366 40%,#ffe3aa 40% 60%,#d9a366 60%); transition:left .23s linear; }
